@@ -215,15 +215,17 @@ import Testing
         let wideChannels = OPNStreamPreferences.outputDeviceChannelCount(for: pair.wide)
         #expect(narrowChannels < wideChannels)
 
-        let previousOutputId = OPNStreamPreferences.loadProfile().outputDeviceId
-        defer { OPNStreamPreferences.saveOutputDeviceId(previousOutputId) }
+        withExclusivePreferenceDomain {
+            let previousOutputId = OPNStreamPreferences.loadProfile().outputDeviceId
+            defer { OPNStreamPreferences.saveOutputDeviceId(previousOutputId) }
 
-        OPNStreamPreferences.saveOutputDeviceId(narrowUID)
-        #expect(OPNStreamPreferences.outputDeviceChannelCount(matching: narrowUID) == narrowChannels)
-        #expect(OPNStreamPreferences.loadDeviceCapabilities().audioOutputChannelCount == narrowChannels)
+            OPNStreamPreferences.saveOutputDeviceId(narrowUID)
+            #expect(OPNStreamPreferences.outputDeviceChannelCount(matching: narrowUID) == narrowChannels)
+            #expect(OPNStreamPreferences.loadDeviceCapabilities().audioOutputChannelCount == narrowChannels)
 
-        OPNStreamPreferences.saveOutputDeviceId(wideUID)
-        #expect(OPNStreamPreferences.outputDeviceChannelCount(matching: wideUID) == wideChannels)
-        #expect(OPNStreamPreferences.loadDeviceCapabilities().audioOutputChannelCount == wideChannels)
+            OPNStreamPreferences.saveOutputDeviceId(wideUID)
+            #expect(OPNStreamPreferences.outputDeviceChannelCount(matching: wideUID) == wideChannels)
+            #expect(OPNStreamPreferences.loadDeviceCapabilities().audioOutputChannelCount == wideChannels)
+        }
     }
 }
