@@ -129,6 +129,9 @@ public final class NvstAudioReceivePipeline: @unchecked Sendable {
             let (packet, payload) = try srtp.unprotect(datagram, rolloverCounter: UInt32(truncatingIfNeeded: index >> 16))
             guard replayWindow.accept(index) else { return }
             replayWindows[packet.ssrc] = replayWindow
+            if let previousSSRC = counters.ssrc, previousSSRC != packet.ssrc {
+                jitter.resetOrdering()
+            }
             counters.ssrc = packet.ssrc
             counters.authenticated += 1
             guard packet.payloadType == Self.redundantPayloadType else {

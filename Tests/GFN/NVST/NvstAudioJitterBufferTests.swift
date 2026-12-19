@@ -116,6 +116,22 @@ import Testing
         #expect(losses(tail) == [11, 12])
         #expect(payloads(tail) == [payload(10), payload(13)])
     }
+
+    @Test func aGapLargerThanMaximumDepthResyncsWithoutUnboundedLosses() {
+        var buffer = NvstAudioJitterBuffer(targetDepth: 1, maximumDepth: 50)
+        buffer.insert(sequenceNumber: 0, payload: payload(0))
+        buffer.insert(sequenceNumber: 1, payload: payload(1))
+        #expect(payloads(buffer.advance()) == [payload(0)])
+
+        buffer.insert(sequenceNumber: 20_000, payload: payload(20))
+        buffer.insert(sequenceNumber: 20_001, payload: payload(21))
+        buffer.insert(sequenceNumber: 20_002, payload: payload(22))
+        let emitted = buffer.advance()
+        #expect(losses(emitted).isEmpty)
+        #expect(payloads(emitted) == [payload(1), payload(20), payload(21)])
+        #expect(buffer.lostPacketCount == 19_998)
+        #expect(payloads(buffer.flush()) == [payload(22)])
+    }
 }
 
 /// Dwell is what the HUD's A/V reading is computed from, and libwebrtc supplied it before. The
@@ -181,5 +197,33 @@ import Testing
         #expect(jitter.jitterBufferEmittedCount == 1)
         jitter.reset()
         #expect(jitter.bufferedCount == 0)
+        #expect(jitter.jitterBufferEmittedCount == 0)
+        #expect(jitter.jitterBufferDelaySeconds == 0)
+        #expect(jitter.lostPacketCount == 0)
+    }
+
+    @Test func resetOrderingStartsFreshSequenceBaselineWhileKeepingCounters() {
+        let clock = Clock()
+        var jitter = buffer(clock, targetDepth: 1)
+        jitter.insert(sequenceNumber: 0, payload: Data([0]))
+        // 1 is missing.
+        jitter.insert(sequenceNumber: 2, payload: Data([2]))
+        clock.advance(0.01)
+        jitter.insert(sequenceNumber: 3, payload: Data([3]))
+        _ = jitter.advance()
+        #expect(jitter.jitterBufferEmittedCount == 2)
+        #expect(jitter.lostPacketCount == 1)
+
+        jitter.resetOrdering()
+        #expect(jitter.bufferedCount == 0)
+        #expect(jitter.jitterBufferEmittedCount == 2)
+        #expect(jitter.lostPacketCount == 1)
+
+        jitter.insert(sequenceNumber: 40_000, payload: Data([40]))
+        jitter.insert(sequenceNumber: 40_001, payload: Data([41]))
+        let emitted = jitter.advance()
+        #expect(emitted == [.payload(Data([40]))])
+        #expect(jitter.flush() == [.payload(Data([41]))])
+        #expect(jitter.lostPacketCount == 1)
     }
 }
