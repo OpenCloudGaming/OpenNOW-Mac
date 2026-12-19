@@ -65,7 +65,13 @@ public struct NvstOpusMultistreamLayout: Equatable, Sendable {
             .max { $0.channels < $1.channels } ?? .stereo
     }
 
-    /// The order the decoder emits channels in: RFC 7845 section 5.1.1.2 for family 1.
+    /// The order the decoder emits channels in for NVST's `surround-params` mapping.
+    ///
+    /// NVIDIA's NVST/GameStream server advertises Vorbis family-1 mapping tables (e.g. `64204123500`,
+    /// `85306123457`), but feeds the encoder `[FL, FR, C, ..., LFE]` rather than RFC 7845 Vorbis's
+    /// `[FL, C, FR, ..., LFE]` (matching NVIDIA's `libBifrost2`/`libGeronimo` and Moonlight's
+    /// documented GFE/GFN channel-order quirk). Consequently, decoded slot 1 is Right and slot 2 is
+    /// Center.
     public var speakers: [AudioChannelLabel] {
         let left = kAudioChannelLabel_Left
         let right = kAudioChannelLabel_Right
@@ -75,12 +81,12 @@ public struct NvstOpusMultistreamLayout: Equatable, Sendable {
         let rightSurround = kAudioChannelLabel_RightSurround
         return switch channels {
         case 1: [kAudioChannelLabel_Mono]
-        case 3: [left, center, right]
+        case 3: [left, right, center]
         case 4: [left, right, leftSurround, rightSurround]
-        case 5: [left, center, right, leftSurround, rightSurround]
-        case 6: [left, center, right, leftSurround, rightSurround, lfe]
-        case 7: [left, center, right, leftSurround, rightSurround, kAudioChannelLabel_CenterSurround, lfe]
-        case 8: [left, center, right, leftSurround, rightSurround,
+        case 5: [left, right, center, leftSurround, rightSurround]
+        case 6: [left, right, center, leftSurround, rightSurround, lfe]
+        case 7: [left, right, center, leftSurround, rightSurround, kAudioChannelLabel_CenterSurround, lfe]
+        case 8: [left, right, center, leftSurround, rightSurround,
                  kAudioChannelLabel_RearSurroundLeft, kAudioChannelLabel_RearSurroundRight, lfe]
         default: [left, right]
         }
