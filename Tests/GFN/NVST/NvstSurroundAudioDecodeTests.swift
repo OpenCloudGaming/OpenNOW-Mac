@@ -10,6 +10,7 @@ import Testing
 struct NvstSurroundAudioDecodeTests {
     private static let describeOffer = "a=nv-audio-surround-opus-params: 20000000000;32102100000;42201230000;53204123000;64204123500;"
     private static let fiveOne = NvstOpusMultistreamLayout(surroundParams: "64204123500")
+    private static let sevenOne = NvstOpusMultistreamLayout(surroundParams: "85306123457")
     private static let sampleRate = 48_000.0
     private static let framesPerPacket = NvstOpusDecoder.seatFramesPerPacket
 
@@ -195,6 +196,26 @@ struct NvstSurroundAudioDecodeTests {
         }
     }
 
+    @Test(.disabled(if: OpusSurroundTestGate.isUnavailable, Comment(rawValue: OpusSurroundTestGate.skipReason)))
+    func sevenOneDecodesEachChannelOntoItsOwnSpeaker() throws {
+        let layout = try #require(Self.sevenOne)
+        let tones: [Double] = [400, 1000, 700, 1300, 1600, 1900, 2200, 250]
+        let frames = Int(Self.sampleRate * 0.4)
+        let packets = try multistreamPackets(layout, tones: tones, frames: frames)
+        try #require(packets.count > 40)
+        let decoder = try NvstOpusDecoder(framesPerPacket: Self.framesPerPacket, layout: layout)
+        var pcm: [Float] = []
+        for packet in packets { pcm += try decoder.decode(packet) ?? [] }
+        #expect(decoder.failedPackets == 0)
+        let decodedFrames = pcm.count / layout.channels
+        try #require(decodedFrames > 9_600)
+        for channel in 0..<layout.channels {
+            let samples = (2_400..<(decodedFrames - 2_400)).map { pcm[$0 * layout.channels + channel] }
+            let strongest = tones.indices.max { power(samples, at: tones[$0]) < power(samples, at: tones[$1]) }
+            #expect(strongest == channel, "channel \(channel) (\(layout.speakers[channel])) carried tone \(strongest.map { tones[$0] } ?? 0)")
+        }
+    }
+
     private func rendered(_ samples: [Float], from source: [AudioChannelLabel], onto destination: [AudioChannelLabel]) -> [Int16] {
         let frames = samples.count / source.count
         var output = [Int16](repeating: -1, count: frames * destination.count)
@@ -212,10 +233,26 @@ struct NvstSurroundAudioDecodeTests {
         let arena: [AudioChannelLabel] = [kAudioChannelLabel_Left, kAudioChannelLabel_Right, kAudioChannelLabel_Center,
                                           kAudioChannelLabel_LFEScreen, kAudioChannelLabel_LeftSurround, kAudioChannelLabel_RightSurround]
         let decoded: [Float] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
-        #expect(rendered(decoded, from: layout.speakers, onto: arena) == [0.1, 0.3, 0.2, 0.6, 0.4, 0.5].map(sample))
+        #expect(rendered(decoded, from: layout.speakers, onto: arena) == [0.1, 0.2, 0.3, 0.6, 0.4, 0.5].map(sample))
         #expect(NvstSpeakerMatrix.speakers(reported: [], channels: 6) == arena)
         #expect(NvstSpeakerMatrix.speakers(reported: Array(repeating: kAudioChannelLabel_Unknown, count: 6), channels: 6) == arena)
         #expect(NvstSpeakerMatrix.speakers(reported: arena, channels: 2) == [kAudioChannelLabel_Left, kAudioChannelLabel_Right])
+    }
+
+    @Test func sevenOneLandsOnTheSpeakersAnMpeg71CDeviceNames() throws {
+        let layout = try #require(Self.sevenOne)
+        #expect(layout.channels == 8)
+        #expect(layout.streams == 5)
+        #expect(layout.coupledStreams == 3)
+        #expect(layout.mapping == [0, 6, 1, 2, 3, 4, 5, 7])
+        let mpeg71c: [AudioChannelLabel] = [
+            kAudioChannelLabel_Left, kAudioChannelLabel_Right, kAudioChannelLabel_Center, kAudioChannelLabel_LFEScreen,
+            kAudioChannelLabel_LeftSurround, kAudioChannelLabel_RightSurround,
+            kAudioChannelLabel_RearSurroundLeft, kAudioChannelLabel_RearSurroundRight,
+        ]
+        let decoded: [Float] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
+        #expect(rendered(decoded, from: layout.speakers, onto: mpeg71c)
+                == [0.1, 0.2, 0.3, 0.8, 0.4, 0.5, 0.6, 0.7].map(sample))
     }
 
     @Test func fiveOneFoldsToStereoWithoutClippingAndWithoutTheLFE() throws {
@@ -223,7 +260,8 @@ struct NvstSurroundAudioDecodeTests {
         let stereo = NvstSpeakerMatrix.speakers(reported: [], channels: 2)
         let loudest: Float = 1 / (1 + 2 * 0.70710677)
         #expect(rendered([1, 0, 0, 0, 0, 0], from: layout.speakers, onto: stereo) == [sample(loudest), 0])
-        #expect(rendered([0, 1, 0, 0, 0, 0], from: layout.speakers, onto: stereo)
+        #expect(rendered([0, 1, 0, 0, 0, 0], from: layout.speakers, onto: stereo) == [0, sample(loudest)])
+        #expect(rendered([0, 0, 1, 0, 0, 0], from: layout.speakers, onto: stereo)
                 == [sample(0.70710677 * loudest), sample(0.70710677 * loudest)])
         #expect(rendered([0, 0, 0, 0, 1, 0], from: layout.speakers, onto: stereo) == [0, sample(0.70710677 * loudest)])
         #expect(rendered([0, 0, 0, 0, 0, 1], from: layout.speakers, onto: stereo) == [0, 0])
@@ -245,7 +283,7 @@ struct NvstSurroundAudioDecodeTests {
         var device = [Int16](repeating: 0, count: 12)
         device.withUnsafeMutableBufferPointer { buffer in
             guard let base = buffer.baseAddress else { return }
-            mixer.render([0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0], frames: 2, speakers: speakers, into: base)
+            mixer.render([0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0], frames: 2, speakers: speakers, into: base)
         }
         #expect(device[2] == Int16.max)
         var tapped: [Int16] = []
@@ -261,7 +299,7 @@ struct NvstSurroundAudioDecodeTests {
         var stereoDevice = [Int16](repeating: 0, count: 4)
         stereoDevice.withUnsafeMutableBufferPointer { buffer in
             guard let base = buffer.baseAddress else { return }
-            mixer.render([0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0], frames: 2, speakers: [kAudioChannelLabel_Left, kAudioChannelLabel_Right], into: base)
+            mixer.render([0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0], frames: 2, speakers: [kAudioChannelLabel_Left, kAudioChannelLabel_Right], into: base)
         }
         var tappedAgain = false
         mixer.withStereoTap { _, _ in tappedAgain = true }
