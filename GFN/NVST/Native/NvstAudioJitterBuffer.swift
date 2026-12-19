@@ -65,6 +65,11 @@ public struct NvstAudioJitterBuffer: Sendable {
     public mutating func advance() -> [Emission] {
         var emitted: [Emission] = []
         while pending.count > targetDepth, let expected = nextExpected {
+            if let oldest = pending.keys.min(), oldest > expected, oldest - expected > UInt64(maximumDepth) {
+                lostPacketCount += Int(oldest - expected)
+                nextExpected = oldest
+                continue
+            }
             emitted.append(emit(expected))
             nextExpected = expected + 1
         }
@@ -90,11 +95,20 @@ public struct NvstAudioJitterBuffer: Sendable {
         return emitted
     }
 
-    public mutating func reset() {
+    /// Clears ordering state for a new sequence baseline (such as a mid-session SSRC change)
+    /// while preserving cumulative dwell and loss counters.
+    public mutating func resetOrdering() {
         pending.removeAll()
         arrivalTimes.removeAll()
         highestExtended = nil
         nextExpected = nil
+    }
+
+    public mutating func reset() {
+        resetOrdering()
+        lostPacketCount = 0
+        jitterBufferDelaySeconds = 0
+        jitterBufferEmittedCount = 0
     }
 
     private mutating func emit(_ extended: UInt64) -> Emission {

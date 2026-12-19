@@ -39,7 +39,7 @@ import Testing
     }
 
     /// One packet of a 440 Hz stereo tone, already encoded, protected and ready to ingest.
-    private func protectedTonePacket(srtp: NvstAudioSrtp, encoder: NvstOpusEncoder, sequence: UInt16, timestamp: UInt32) throws -> Data {
+    private func protectedTonePacket(srtp: NvstAudioSrtp, encoder: NvstOpusEncoder, sequence: UInt16, timestamp: UInt32, ssrc: UInt32 = 1) throws -> Data {
         var samples = [Float](repeating: 0, count: Self.framesPerPacket * Self.channels)
         for frame in 0..<Self.framesPerPacket {
             let value = Float(sin(2.0 * Double.pi * 440.0 * Double(frame) / 48_000.0)) * 0.5
@@ -49,7 +49,7 @@ import Testing
         var encoded: Data?
         for _ in 0..<8 where encoded == nil { encoded = try encoder.encode(samples) }
         let payload = try #require(encoded)
-        let header = NvstAudioRtpPacket.headerBytes(payloadType: 111, marker: false, sequenceNumber: sequence, timestamp: timestamp, ssrc: 1)
+        let header = NvstAudioRtpPacket.headerBytes(payloadType: 111, marker: false, sequenceNumber: sequence, timestamp: timestamp, ssrc: ssrc)
         return try srtp.protect(header + payload)
     }
 
@@ -296,5 +296,39 @@ import Testing
         }
         #expect(!expected.isEmpty)
         #expect(received == expected)
+    }
+
+    @Test func anSsrcChangeWithAnUnrelatedSequenceBaselineResumesDecoding() throws {
+        let srtp = try makeSrtp()
+        let encoder = try NvstOpusEncoder(channels: 2, framesPerPacket: Self.framesPerPacket)
+        let pipeline = try NvstAudioReceivePipeline(srtp: srtp, framesPerPacket: Self.framesPerPacket, targetDepth: 1)
+
+        for seq in UInt16(100)..<106 {
+            pipeline.ingest(try protectedTonePacket(srtp: srtp, encoder: encoder, sequence: seq, timestamp: UInt32(seq) * 240, ssrc: 1))
+        }
+        let first = pipeline.pull()
+        #expect(!first.isEmpty)
+        #expect(pipeline.snapshot.ssrc == 1)
+        #expect(pipeline.snapshot.packetsLost == 0)
+
+        // New SSRC starting at seq 40,000 (looks behind seq 105 in 16-bit signed wrap).
+        for offset in UInt16(0)..<8 {
+            let seq = 40_000 &+ offset
+            pipeline.ingest(try protectedTonePacket(srtp: srtp, encoder: encoder, sequence: seq, timestamp: UInt32(offset) * 240, ssrc: 2))
+        }
+        let second = pipeline.pull()
+        #expect(!second.isEmpty)
+        #expect(pipeline.snapshot.ssrc == 2)
+        #expect(pipeline.snapshot.packetsLost == 0)
+
+        // Another SSRC starting 20,000 ahead of 40,000.
+        for offset in UInt16(0)..<8 {
+            let seq = 60_000 &+ offset
+            pipeline.ingest(try protectedTonePacket(srtp: srtp, encoder: encoder, sequence: seq, timestamp: UInt32(offset) * 240, ssrc: 3))
+        }
+        let third = pipeline.pull()
+        #expect(!third.isEmpty)
+        #expect(pipeline.snapshot.ssrc == 3)
+        #expect(pipeline.snapshot.packetsLost == 0)
     }
 }
