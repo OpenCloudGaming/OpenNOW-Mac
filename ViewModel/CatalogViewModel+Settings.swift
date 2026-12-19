@@ -631,7 +631,7 @@ extension CatalogViewModel {
     }
 
     /// What the next session will actually negotiate for the selected surround mode, given the
-    /// default output device and the membership's entitlement.
+    /// selected output device and the membership's entitlement.
     var surroundModeSubtitle: String {
         let deviceChannels = streamCapabilities.audioOutputChannelCount
         let entitled = currentLaunchEntitlements.audioChannelCount

@@ -177,19 +177,10 @@ public enum OPNStreamPreferences {
         return options
     }
 
-    /// Output channels on the system default output device, summed over its output streams —
-    /// the same `maxChannelCount` the official client reads off its audio destination. 2 when
-    /// there is no default device or the query fails.
-    public static func defaultOutputDeviceChannelCount() -> Int {
-        var deviceID = AudioDeviceID(kAudioObjectUnknown)
-        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        var defaultAddress = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &defaultAddress, 0, nil, &size, &deviceID) == noErr,
-              deviceID != AudioDeviceID(kAudioObjectUnknown) else { return 2 }
+    /// Output channels on `deviceID`, summed over its output streams — the same `maxChannelCount`
+    /// the official client reads off its audio destination. 2 when unknown or the query fails.
+    public static func outputDeviceChannelCount(for deviceID: AudioDeviceID) -> Int {
+        guard deviceID != AudioDeviceID(kAudioObjectUnknown) else { return 2 }
         var streamAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyStreamConfiguration,
             mScope: kAudioDevicePropertyScopeOutput,
@@ -209,6 +200,19 @@ public enum OPNStreamPreferences {
         return channels > 0 ? channels : 2
     }
 
+    /// Output channels on the device matching `uniqueId`, falling back to the system default output
+    /// when `uniqueId` is nil, empty, or no longer attached — matching `NvstCoreAudioDevice`.
+    public static func outputDeviceChannelCount(matching uniqueId: String?) -> Int {
+        outputDeviceChannelCount(for: OPNCoreAudioDeviceLookup.resolvedOutputDevice(matching: uniqueId))
+    }
+
+    /// Output channels on the system default output device, summed over its output streams —
+    /// the same `maxChannelCount` the official client reads off its audio destination. 2 when
+    /// there is no default device or the query fails.
+    public static func defaultOutputDeviceChannelCount() -> Int {
+        outputDeviceChannelCount(matching: nil)
+    }
+
     public static func loadDeviceCapabilities() -> OPNStreamDeviceCapabilities {
         var capabilities = OPNStreamDeviceCapabilities()
         capabilities.h264HardwareDecodeSupported = VTIsHardwareDecodeSupported(kCMVideoCodecType_H264)
@@ -216,7 +220,7 @@ public enum OPNStreamPreferences {
         if #available(macOS 14.0, *) {
             capabilities.av1HardwareDecodeSupported = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)
         }
-        capabilities.audioOutputChannelCount = defaultOutputDeviceChannelCount()
+        capabilities.audioOutputChannelCount = outputDeviceChannelCount(matching: storage.string(forKey: Keys.outputDeviceId))
 
         guard let snapshot = OPNStreamScreenSnapshotCache.resolvedSnapshot() else { return capabilities }
         capabilities.applyDisplaySnapshot(snapshot)

@@ -1,10 +1,11 @@
+import CoreAudio
 import Foundation
 import Testing
 @testable import OpenNOW
 
 /// Surround sound is one channel count threaded through four places that must agree: the
 /// resolver, the session request, the SDP the decoder is built from, and the NVST announce.
-@Suite struct SurroundAudioTests {
+@Suite(.serialized) struct SurroundAudioTests {
     private typealias Resolver = StreamSettingsResolver
 
     @Test func theChannelCountFollowsDeviceEntitlementAndMode() {
@@ -179,5 +180,50 @@ import Testing
         let sdrDisplay = Resolver.resolve(profile: StreamProfile(codec: "H265", enableHdr: true), capabilities: StreamDeviceCapabilities(h265HardwareDecodeSupported: true))
         #expect(!sdrDisplay.enableHdr)
         #expect(sdrDisplay.colorQuality == "8bit_420")
+    }
+
+    @Test func outputDeviceChannelCountFallsBackToDefaultWhenUnknownOrMissing() {
+        #expect(OPNStreamPreferences.outputDeviceChannelCount(for: AudioDeviceID(kAudioObjectUnknown)) == 2)
+        let defaultChannels = OPNStreamPreferences.defaultOutputDeviceChannelCount()
+        #expect(OPNStreamPreferences.outputDeviceChannelCount(matching: nil) == defaultChannels)
+        #expect(OPNStreamPreferences.outputDeviceChannelCount(matching: "") == defaultChannels)
+        #expect(OPNStreamPreferences.outputDeviceChannelCount(matching: "no-such-output-\(UUID().uuidString)") == defaultChannels)
+    }
+
+    private enum DistinctOutputDevicesGate {
+        static let pair: (narrow: AudioDeviceID, wide: AudioDeviceID)? = {
+            let devices = OPNCoreAudioDeviceLookup.allOutputDevices()
+            let sorted = devices.sorted {
+                OPNStreamPreferences.outputDeviceChannelCount(for: $0) < OPNStreamPreferences.outputDeviceChannelCount(for: $1)
+            }
+            guard let first = sorted.first, let last = sorted.last,
+                  OPNStreamPreferences.outputDeviceChannelCount(for: first) < OPNStreamPreferences.outputDeviceChannelCount(for: last) else {
+                return nil
+            }
+            return (first, last)
+        }()
+        static let isAvailable = pair != nil
+        static let skipReason = "Needs two CoreAudio output devices with different channel counts."
+    }
+
+    @Test(.enabled(if: DistinctOutputDevicesGate.isAvailable, Comment(rawValue: DistinctOutputDevicesGate.skipReason)))
+    func loadDeviceCapabilitiesUsesSelectedOutputDeviceChannels() throws {
+        let pair = try #require(DistinctOutputDevicesGate.pair)
+        let narrowUID = try #require(OPNCoreAudioDeviceLookup.uid(of: pair.narrow))
+        let wideUID = try #require(OPNCoreAudioDeviceLookup.uid(of: pair.wide))
+        let narrowChannels = OPNStreamPreferences.outputDeviceChannelCount(for: pair.narrow)
+        let wideChannels = OPNStreamPreferences.outputDeviceChannelCount(for: pair.wide)
+        #expect(narrowChannels < wideChannels)
+
+        let previousOutputId = OPNStreamPreferences.loadProfile().outputDeviceId
+        defer { OPNStreamPreferences.saveOutputDeviceId(previousOutputId) }
+
+        OPNStreamPreferences.saveOutputDeviceId(narrowUID)
+        #expect(OPNStreamPreferences.outputDeviceChannelCount(matching: narrowUID) == narrowChannels)
+        #expect(OPNStreamPreferences.loadDeviceCapabilities().audioOutputChannelCount == narrowChannels)
+
+        OPNStreamPreferences.saveOutputDeviceId(wideUID)
+        #expect(OPNStreamPreferences.outputDeviceChannelCount(matching: wideUID) == wideChannels)
+        #expect(OPNStreamPreferences.loadDeviceCapabilities().audioOutputChannelCount == wideChannels)
     }
 }
