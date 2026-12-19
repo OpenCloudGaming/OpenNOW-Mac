@@ -179,9 +179,14 @@ import Testing
 
     /// A swap rebuilds capture and only capture: the send pipeline and its RTP sequence are pinned in
     /// `NvstAudioSendPipelineTests`, and playout must not be torn down with the microphone.
-    @Test(.enabled(if: InputDeviceGate.isAvailable, Comment(rawValue: InputDeviceGate.skipReason)))
+    @Test(.enabled(if: OPNCoreAudioDeviceLookup.allInputDevices().contains { $0 != OPNCoreAudioDeviceLookup.defaultInputDevice() },
+                   Comment(rawValue: "Needs a non-default CoreAudio input device to swap capture onto.")))
     func aDeviceSwapRebuildsCaptureWithoutTouchingPlayout() throws {
-        let uid = try inputDeviceUID(inputDevices()[0])
+        let nonDefault = try #require(
+            inputDevices().first { $0 != OPNCoreAudioDeviceLookup.defaultInputDevice() },
+            "a non-default CoreAudio input device"
+        )
+        let uid = try inputDeviceUID(nonDefault)
         let device = NvstCoreAudioDevice(preferredInputDeviceUID: nil)
         let before = device.captureDeviceRebuildEvidence
         let playoutBefore = (device.isPlayoutRunning, device.outputSampleRate, device.outputChannels)
